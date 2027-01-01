@@ -9,6 +9,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -20,7 +21,7 @@ import javax.imageio.ImageIO
 class SkinConversionAgent(
     private val config: SkinConversionConfig,
     private val cacheProvider: CacheProvider,
-    private val httpClient: OkHttpClient = OkHttpClient(),
+    private val httpClient: OkHttpClient = OkHttpClient.Builder().readTimeout(60, java.util.concurrent.TimeUnit.SECONDS).build(),
     private val gson: Gson = Gson()
 )
 {
@@ -29,13 +30,21 @@ class SkinConversionAgent(
         variant: String = "classic",
         visibility: String = "public",
         width: Int = config.defaultWidth,
-        height: Int = config.defaultHeight
+        height: Int = config.defaultHeight,
+        cape: Cape? = null
     ): CompletableFuture<SkinUploadResult>
     {
         return CompletableFuture.supplyAsync {
             try
             {
-                val hash = generateSkinHash(base64Data)
+                val pngHash = generateSkinHash("${width}x$height:$base64Data")
+                val hash = generateSkinHash("$pngHash:$variant:$visibility")
+                val png by lazy { getOrCreatePng(pngHash, base64Data, width, height) }
+                if (cape != null) {
+                    withCape(hash, cape) {
+                        uploadToMineSkin(hash, requireNotNull(png), variant, visibility, cape)
+                    }?.let { return@supplyAsync it }
+                }
                 getCachedSkinResponse(hash)?.let { cachedSkin ->
                     return@supplyAsync SkinUploadResult(
                         textureValue = cachedSkin.skinValue,
@@ -45,7 +54,7 @@ class SkinConversionAgent(
                     )
                 }
 
-                val pngData = getOrCreatePng(hash, base64Data, width, height)
+                val pngData = png
                     ?: throw RuntimeException("Failed to convert ABGR8 to PNG")
 
                 val uploadResult = uploadToMineSkin(hash, pngData, variant, visibility)
@@ -102,7 +111,8 @@ class SkinConversionAgent(
     fun uploadPresetToMineSkin(
         presetId: Int,
         variant: String = "classic",
-        visibility: String = "public"
+        visibility: String = "public",
+        cape: Cape? = null
     ): CompletableFuture<SkinUploadResult> {
         return CompletableFuture.supplyAsync {
             try {
@@ -111,6 +121,11 @@ class SkinConversionAgent(
                 }
                 val hash = "preset_$presetId"
                 getCachedSkinResponse(hash)?.let { cachedSkin ->
+                    if (cape != null) {
+                        withCape("$hash:$visibility", cape) {
+                            uploadPresetWithCape(cachedSkin, visibility, cape)
+                        }?.let { return@supplyAsync it }
+                    }
                     return@supplyAsync SkinUploadResult(
                         textureValue = cachedSkin.skinValue,
                         textureSignature = cachedSkin.skinSignature,
@@ -168,7 +183,39 @@ class SkinConversionAgent(
         return pngData
     }
 
-    private fun uploadToMineSkin(hash: String, pngData: ByteArray, variant: String, visibility: String): SkinUploadResult
+    private fun uploadPresetWithCape(preset: CachedSkin, visibility: String, cape: Cape): SkinUploadResult {
+        val decoded = Base64.getDecoder().decode(preset.skinValue).decodeToString()
+        val skin = gson.fromJson(decoded, JsonObject::class.java)
+            .getAsJsonObject("textures").getAsJsonObject("SKIN")
+        val options = mapOf(
+            "url" to skin.get("url").asString,
+            "variant" to (skin.getAsJsonObject("metadata")?.get("model")?.asString ?: "classic"),
+            "visibility" to visibility,
+            "cape" to cape.uuid
+        )
+        return sendRequest("v2/generate", gson.toJson(options).toRequestBody("application/json".toMediaType()))
+    }
+
+    private fun withCape(base: String, cape: Cape, upload: () -> SkinUploadResult): SkinUploadResult? {
+        val key = generateSkinHash("$base:${cape.uuid}")
+        getCachedSkinResponse(key)?.let {
+            return SkinUploadResult(it.skinValue, it.skinSignature, key, null)
+        }
+        val result = try {
+            upload()
+        } catch (e: Exception) {
+            println("Cape generation failed: ${e.message}")
+            return null
+        }
+        if (result.error != null || result.textureValue == null || result.textureSignature == null) {
+            println("Cape generation failed: ${result.error}")
+            return null
+        }
+        if (config.cacheEnabled) cacheSkinResponse(key, result.textureValue, result.textureSignature)
+        return result.copy(skinUuid = key)
+    }
+
+    private fun uploadToMineSkin(hash: String, pngData: ByteArray, variant: String, visibility: String, cape: Cape? = null): SkinUploadResult
     {
         val multipartBody = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
@@ -180,11 +227,15 @@ class SkinConversionAgent(
             .addFormDataPart("name", "archmc-${hash.take(7)}")
             .addFormDataPart("visibility", visibility)
             .addFormDataPart("variant", variant)
+            .apply { if (cape != null) addFormDataPart("cape", cape.uuid) }
             .build()
+        return sendRequest(if (cape == null) "generate/upload" else "v2/generate", multipartBody)
+    }
 
+    private fun sendRequest(path: String, body: RequestBody): SkinUploadResult {
         val requestBuilder = Request.Builder()
-            .url("https://api.mineskin.org/generate/upload")
-            .post(multipartBody)
+            .url("https://api.mineskin.org/$path")
+            .post(body)
             .header("Accept", "application/json")
             .header("User-Agent", config.userAgent)
 

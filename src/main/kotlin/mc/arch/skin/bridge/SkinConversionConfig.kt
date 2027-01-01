@@ -12,6 +12,11 @@ data class SkinConversionConfig(
     var defaultWidth: Int = 64,
     var defaultHeight: Int = 64,
     var maxConcurrentJobs: Int = 5,
+    var syncCapes: Boolean = false,
+    var cacheBackend: String = "memory",
+    var mysqlUrl: String = "jdbc:mysql://localhost:3306/skinbridge",
+    var mysqlUser: String = "skinbridge",
+    var mysqlPassword: String = "",
     var cacheEnabled: Boolean = true,
     var skinCacheTtlMinutes: Long = 1440 * 7,
     var pngCacheTtlMinutes: Long = 1440 * 7,
@@ -34,6 +39,11 @@ data class SkinConversionConfig(
                 defaultWidth = toml.getLong("mineskin.default_width", defaults.defaultWidth.toLong())?.toInt() ?: defaults.defaultWidth,
                 defaultHeight = toml.getLong("mineskin.default_height", defaults.defaultHeight.toLong())?.toInt() ?: defaults.defaultHeight,
                 maxConcurrentJobs = toml.getLong("settings.max_concurrent_jobs", defaults.maxConcurrentJobs.toLong())?.toInt() ?: defaults.maxConcurrentJobs,
+                syncCapes = toml.getBoolean("settings.sync_capes", defaults.syncCapes),
+                cacheBackend = toml.getString("cache.backend", defaults.cacheBackend).lowercase(),
+                mysqlUrl = toml.getString("cache.mysql_url", defaults.mysqlUrl),
+                mysqlUser = toml.getString("cache.mysql_user", defaults.mysqlUser),
+                mysqlPassword = toml.getString("cache.mysql_password", defaults.mysqlPassword),
                 cacheEnabled = toml.getBoolean("cache.enabled", defaults.cacheEnabled) ?: defaults.cacheEnabled,
                 skinCacheTtlMinutes = toml.getLong("cache.skin_cache_ttl_minutes", defaults.skinCacheTtlMinutes) ?: defaults.skinCacheTtlMinutes,
                 pngCacheTtlMinutes = toml.getLong("cache.png_cache_ttl_minutes", defaults.pngCacheTtlMinutes) ?: defaults.pngCacheTtlMinutes,
@@ -65,9 +75,13 @@ data class SkinConversionConfig(
             [settings]
             # Maximum number of concurrent MineSkin upload jobs processed by this worker.
             max_concurrent_jobs = 5
+            sync_capes = false
             
             [cache]
-            # ttl_minutes
+            backend = "memory"
+            mysql_url = "jdbc:mysql://localhost:3306/skinbridge"
+            mysql_user = "skinbridge"
+            mysql_password = ""
             # Enables internal PNG and signed skin response caching.
             enabled = true
             # TTL for signed MineSkin responses, in minutes.

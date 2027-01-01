@@ -48,6 +48,11 @@ repositories {
 
 dependencies {
     implementation(kotlin("stdlib"))
+    implementation("org.xerial:sqlite-jdbc:3.49.1.0")
+    implementation("com.mysql:mysql-connector-j:9.3.0") { isTransitive = false }
+    implementation("com.zaxxer:HikariCP:5.1.0")
+    testImplementation(kotlin("test"))
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     compileOnly("com.velocitypowered:velocity-api:3.3.0-SNAPSHOT")
     compileOnly(files("lib/EaglerXServer.jar"))
     compileOnly("net.skinsrestorer:skinsrestorer-api:15.12.0")
@@ -62,5 +67,6 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> {
 
 tasks.shadowJar {
     archiveClassifier.set("")
+    exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA", "org/slf4j/**")
     mergeServiceFiles()
 }

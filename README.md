@@ -13,12 +13,13 @@ If you run an Eaglercraft network alongside Java players, this plugin bridges th
 
 ## Features
 
-* **Direct-Hook Architecture:** No Redis, no external Python workers, no databases required. Everything happens natively in the Velocity proxy memory.
+* **Direct-Hook Architecture:** No Redis, no external Python workers, no databases required.
 * **Custom Skin Support:** Intercepts the `EaglercraftRegisterSkinEvent`, extracts the raw `ABGR8` bytes sent by the Eaglercraft client, and reconstructs them into valid PNGs.
-* **Preset Skin Support:** Fully supports all 24 Eaglercraft built-in preset skins (e.g., Developer Steve, Tennis Alex, Zombie) by embedding pre-signed MineSkin JSON signature payloads directly into the JAR, completely bypassing API rate-limits.
+* **Preset Skin Support:** Fully supports all 24 Eaglercraft built-in preset skins (e.g., Developer Steve, Tennis Alex, Zombie) by embedding pre-signed MineSkin JSON signature payloads directly into the JAR, so plain presets need no upload.
 * **Two-Way Synchronization:** Hooks into SkinsRestorer's `SkinApplyEvent`. If an Eaglercraft player natively changes their standard Java skin via commands, the plugin detects it and automatically flushes their forced internal EaglercraftSkin, seamlessly updating their appearance downward.
 * **Zero Main-Thread Lag:** Completely asynchronous processing. HTTP requests and byte-shifting math are offloaded to Velocity's background scheduler to ensure 0 TPS drops during login spikes.
-* **RAM Caching:** Caches API uploads strictly in memory. Never touches your disk storage, keeping the proxy incredibly lightweight.
+* **Cape sync** pairs supported Eaglercraft cape presets with custom and preset skins for Java players.
+* **Caching** keeps PNGs and signed textures in memory or persists them in SQLite or MySQL.
 * **SkinsRestorer v15 Native:** Uses the modern v15 API (`SkinStorage`, `PlayerStorage`, `SkinApplier`) to instantly refresh player skins across the proxy.
 
 ## Prerequisites
@@ -60,8 +61,13 @@ default_height = 64
 [settings]
 # Maximum number of concurrent MineSkin upload jobs processed by this worker.
 max_concurrent_jobs = 5
+sync_capes = false
 
 [cache]
+backend = "memory"
+mysql_url = "jdbc:mysql://localhost:3306/skinbridge"
+mysql_user = "skinbridge"
+mysql_password = ""
 # Enables internal PNG and signed skin response caching.
 enabled = true
 # TTL for signed MineSkin responses, in minutes (Default: 7 days).
@@ -71,6 +77,18 @@ png_cache_ttl_minutes = 10080
 # Preserve fallback hash behavior from the original service.
 fallback_hash_enabled = true
 ```
+
+### Cape sync
+
+Set `sync_capes = true` under `[settings]` and use a MineSkin API key with cape generation access. On login the bridge requests a signed skin and cape together. The first request for each combination can take longer than a plain skin upload.
+
+Supported [MineSkin capes](https://api.mineskin.org/v2/capes) include Migrator, 15th Anniversary, Vanilla, Follower’s (TikTok), Purple Heart and Cherry Blossom. Custom cape images and other presets stay on the Eaglercraft side. If MineSkin declines a cape request, the bridge falls back to the regular skin.
+
+### Persistent caching
+
+Set `backend = "sqlite"` to store the cache in `cache.db` in the plugin directory. For MySQL, create a database, set `backend = "mysql"` and fill in the three `mysql_*` fields. The plugin creates `eagler_skin_cache` and needs permission to create, read, insert and delete rows. Restart Velocity after editing the config.
+
+The two TTLs apply across restarts. Expired entries are ignored immediately and removed at startup and hourly. Bundled presets never expire. Setting `enabled = false` skips the database and keeps only bundled presets in memory.
 
 ## Building from Source
 
@@ -84,14 +102,14 @@ cd EaglerXskinbridge
 
 The compiled plugin will be located at `build/libs/EaglerXskinbridge-0.1-BETA.jar`.
 
+Run `bash gradlew test` with JDK 17. To include MySQL, set `MYSQL_TEST_URL`, `MYSQL_TEST_USER` and `MYSQL_TEST_PASSWORD` for a disposable database and run `bash gradlew test --rerun-tasks`. The integration test clears its cache table. MineSkin requests use a local mock server.
+
 ## Contributing
 
 Contributions, issues, and feature requests are welcome! Since Eaglercraft and SkinsRestorer are constantly evolving, community support is appreciated.
 
 **Potential future features to contribute:**
 * FNAW (3D Model) custom skin parsing.
-* Cape synchronization bridge.
-* Persistent database caching (MySQL/SQLite) instead of strictly in-memory.
 
 ## License
 
