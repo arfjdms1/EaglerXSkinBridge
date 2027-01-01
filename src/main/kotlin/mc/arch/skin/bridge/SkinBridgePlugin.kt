@@ -21,7 +21,10 @@ import org.slf4j.Logger
 import java.nio.file.Path
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import com.velocitypowered.api.event.proxy.ProxyShutdownEvent
+import mc.arch.skin.bridge.cache.JdbcCacheProvider
 import mc.arch.skin.bridge.cache.MemoryCacheProvider
+import java.util.concurrent.TimeUnit
 
 @Plugin(id = "eaglerxskinbridge", dependencies = [Dependency(id = "eaglerxserver"), Dependency(id = "skinsrestorer")])
 class SkinBridgePlugin @Inject constructor(
@@ -30,8 +33,13 @@ class SkinBridgePlugin @Inject constructor(
     @DataDirectory private val dataDirectory: Path
 ) {
     private val config: SkinConversionConfig = SkinConversionConfig.fromFile(dataDirectory)
-    private val memoryCacheProvider = MemoryCacheProvider()
-    private val agent: SkinConversionAgent = SkinConversionAgent(config, memoryCacheProvider)
+    private val cache = when {
+        !config.cacheEnabled || config.cacheBackend == "memory" -> MemoryCacheProvider()
+        config.cacheBackend == "sqlite" -> JdbcCacheProvider("jdbc:sqlite:${dataDirectory.resolve("cache.db")}")
+        config.cacheBackend == "mysql" -> JdbcCacheProvider(config.mysqlUrl, config.mysqlUser, config.mysqlPassword)
+        else -> error("Unknown cache backend: ${config.cacheBackend}")
+    }
+    private val agent: SkinConversionAgent = SkinConversionAgent(config, cache)
     private val internalSyncTasks = ConcurrentHashMap.newKeySet<java.util.UUID>()
 
     @Subscribe
@@ -47,6 +55,10 @@ class SkinBridgePlugin @Inject constructor(
         logger.info("[EaglerXskinbridge]     Listening for Eaglercraft skins!")
         logger.info("[EaglerXskinbridge] ----------------------------------------------")
         
+        if (cache is JdbcCacheProvider) {
+            server.scheduler.buildTask(this, Runnable { cache.purgeExpired() })
+                .delay(1, TimeUnit.HOURS).repeat(1, TimeUnit.HOURS).schedule()
+        }
         agent.preloadSignedPresets()
         logger.info("[EaglerXskinbridge] Signed presets loaded into memory successfully.")
 
@@ -73,6 +85,11 @@ class SkinBridgePlugin @Inject constructor(
     }
 
     @Subscribe
+    fun onShutdown(event: ProxyShutdownEvent) {
+        agent.close()
+    }
+
+    @Subscribe
     fun onSkinUpload(event: EaglercraftRegisterSkinEvent) {
         val playerId = event.loginConnection.uniqueId
         val username = event.loginConnection.username
@@ -80,6 +97,9 @@ class SkinBridgePlugin @Inject constructor(
         logger.info("[EaglerXskinbridge] EaglercraftRegisterSkinEvent fired for player: {}", username)
 
         val skin = event.eaglerSkin
+        val cape = if (config.syncCapes && event.eaglerCape.isCapePreset) {
+            Cape.fromPreset(event.eaglerCape.presetCape.name)
+        } else null
         
         logger.info("[EaglerXskinbridge] Player {} skin details -> isCustom: {}, isPreset: {}", username, skin.isSkinCustom, skin.isSkinPreset)
 
@@ -93,13 +113,13 @@ class SkinBridgePlugin @Inject constructor(
 
             server.scheduler.buildTask(this, Runnable {
                 try {
-                    val result = agent.uploadPresetToMineSkin(presetId, variant).join()
+                    val result = agent.uploadPresetToMineSkin(presetId, variant, cape = cape).join()
                     
                     if (result.error == null && result.textureValue != null && result.textureSignature != null) {
                         val skinsRestorer = SkinsRestorerProvider.get()
                         val property = SkinProperty.of(result.textureValue, result.textureSignature)
                         
-                        val skinId = "preset_$presetId"
+                        val skinId = result.skinUuid ?: "preset_$presetId"
                         val skinIdentifier = SkinIdentifier.ofCustom(skinId)
                         
                         skinsRestorer.skinStorage.setCustomSkinData(skinId, property)
@@ -142,7 +162,7 @@ class SkinBridgePlugin @Inject constructor(
         server.scheduler.buildTask(this, Runnable {
             try {
                 val base64Data = Base64.getEncoder().encodeToString(rawBytes)
-                val result = agent.convertAndUploadToMineSkin(base64Data, variant).join()
+                val result = agent.convertAndUploadToMineSkin(base64Data, variant, cape = cape).join()
                 
                 if (result.error == null && result.textureValue != null && result.textureSignature != null) {
                     val skinsRestorer = SkinsRestorerProvider.get()
